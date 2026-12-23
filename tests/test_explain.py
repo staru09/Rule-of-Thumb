@@ -389,3 +389,47 @@ def test_fits_run_no_reveal_machinery(tabular_data, monkeypatch):
     x, y = tabular_data
     exp = fit_tabular(y, x, epochs=8, batch_size=32, learning_rate=0.05, seed=0)
     assert exp.train_agreement_ >= 0.75
+
+
+def _flip(labels, rows, n_classes=2):
+    out = labels.copy()
+    out[rows] = (out[rows] + 1) % n_classes
+    return out
+
+
+def test_mispredicted_rows_warn_with_indices(tabular_data):
+    """ToDo 22: rows the stand-in gets wrong are named; matching rows stay quiet."""
+    import warnings
+
+    from ruleofthumb import fit_tabular
+
+    x, y = tabular_data
+    exp = fit_tabular(y, x, epochs=8, batch_size=32, learning_rate=0.05, seed=0)
+    preds = exp.predict(x).numpy()
+    with pytest.warns(UserWarning, match=r"mispredicts 2 of 64 rows \(indices 3, 7\)"):
+        imp = exp.get_explanation(x, y_outputs=_flip(preds, [3, 7]))
+    assert imp.shape == (64, 5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        exp.get_explanation(x, y_outputs=preds)
+    with pytest.raises(ValueError, match="y_outputs has 63 entries"):
+        exp.get_explanation(x, y_outputs=preds[:-1])
+
+
+def test_mispredicted_rows_warn_multiclass_and_masked_text(text_data):
+    from ruleofthumb import fit_tabular, fit_text
+
+    x, lengths, _ = text_data
+    mask = lengths_to_mask(lengths, x.shape[1]).numpy()
+    y3 = (x[:, 0, 0] > 0).astype(np.int64) + (x[:, 1, 1] > 0).astype(np.int64)
+    exp = fit_text(y3, x, epochs=4, batch_size=16, learning_rate=0.01, mask=mask, n_classes=3, seed=0)
+    preds = exp.predict(x, mask=mask).numpy()
+    with pytest.warns(UserWarning, match=r"indices 5\)"):
+        exp.get_explanation(x, mask=mask, y_outputs=_flip(preds, [5], 3))
+
+    xt = x.reshape(32, -1)
+    tab = fit_tabular(y3, xt, epochs=4, batch_size=16, learning_rate=0.05, n_classes=3, seed=0)
+    tpreds = tab.predict(xt).numpy()
+    rows = list(range(12))
+    with pytest.warns(UserWarning, match=r"12 of 32 rows \(indices 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, \.\.\.\)"):
+        tab.get_explanation(xt, y_outputs=_flip(tpreds, rows, 3))

@@ -168,7 +168,7 @@ class Explainer:
         images = batch.maps if hasattr(batch, "maps") else batch.images
         return torch.from_numpy(images).to(self._model.device), torch.from_numpy(batch.mask)
 
-    def get_explanation(self, x_numpy, *, mask=None, sample_chunk=None, class_chunk=None) -> np.ndarray:
+    def get_explanation(self, x_numpy, *, mask=None, y_outputs=None, sample_chunk=None, class_chunk=None) -> np.ndarray:
         """Return signed importances, comparable to SHAP values.
 
         For binary tasks (``n_classes == 2``) the result holds the class-1
@@ -190,6 +190,11 @@ class Explainer:
         ``sample_chunk=`` / ``class_chunk=`` bound peak memory on wide
         inputs (many classes/channels); they default to the documented
         constants and only affect computation chunking, not results.
+
+        ``y_outputs=`` (optional) takes the black box's answers for these
+        rows. Rows the stand-in itself predicts differently get one
+        ``UserWarning`` naming them: their explanations are not meaningful.
+        Nothing is checked when it is omitted.
         """
         resolved = self._resolve_native(x_numpy)
         if resolved is not None:
@@ -202,19 +207,23 @@ class Explainer:
         if self._modality == "tabular":
             if mask is not None:
                 raise ValueError("tabular explanations take no mask")
-            imp = self._model._unit_importance(x, None, "unit", sample_chunk, class_chunk)
-        elif self._modality == "text":
-            if resolved is None:
-                native_mask = None if mask is None else torch.as_tensor(np.asarray(mask)).to(torch.bool)
-            imp = self._model._unit_importance(x, native_mask, "unit", sample_chunk, class_chunk)
-        else:
-            if resolved is not None:
-                imp = self._model._unit_importance(x, native_mask, "unit", sample_chunk, class_chunk)
-            else:
-                if mask is not None:
-                    mask = torch.as_tensor(np.asarray(mask)).to(torch.bool)
-                imp = self._model._unit_importance(x, mask, "unit", sample_chunk, class_chunk)
+            native_mask = None
+        elif resolved is None and mask is not None:
+            native_mask = torch.as_tensor(np.asarray(mask)).to(torch.bool)
+        imp = self._model._unit_importance(x, native_mask, "unit", sample_chunk, class_chunk)
         imp = imp.detach().cpu().numpy()
+        if y_outputs is not None:
+            labels = np.asarray(y_outputs).ravel()
+            if labels.size != imp.shape[0]:
+                raise ValueError(f"y_outputs has {labels.size} entries but x has {imp.shape[0]} rows")
+            wrong = np.flatnonzero(np.asarray(self._model.predict(x, mask=native_mask)) != labels)
+            if wrong.size:
+                shown = ", ".join(map(str, wrong[:10])) + (", ..." if wrong.size > 10 else "")
+                warnings.warn(
+                    f"the stand-in mispredicts {wrong.size} of {labels.size} rows (indices {shown}); "
+                    "their explanations are not meaningful.",
+                    stacklevel=2,
+                )
         if self._model.classes == 2:
             imp = imp[:, 1]
         return imp

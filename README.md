@@ -309,7 +309,10 @@ Saliency overlays always render at full strength, even when the surrogate
 barely tracks the black box — do not read them as detectors (of lesions,
 objects, or anything focal). Every fit records `exp.train_agreement_` and
 warns below 0.75; check it, and the [Capacity](https://rule-of-thumb.readthedocs.io/en/latest/capacity.html)
-guidance, before trusting a map.
+guidance, before trusting a map. For single rows, pass the black box's
+answers as `get_explanation(x, y_outputs=answers)`: rows the surrogate
+itself gets wrong trigger one warning naming them, since their
+explanations are not meaningful.
 
 **Baseline semantics (SHAP → RoT).** SHAP decomposes `f(x) = φ₀ + Σφᵢ`
 with `φ₀ = E[f(X)]`. RoT's surrogate is additive by construction:
